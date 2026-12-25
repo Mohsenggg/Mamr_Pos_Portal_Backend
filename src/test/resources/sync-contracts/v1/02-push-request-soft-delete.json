@@ -1,0 +1,21 @@
+{
+  "branchId": "01950000-0000-7000-8000-000000000001",
+  "sentAtUtc": "2026-12-19T12:10:00Z",
+  "events": [
+    {
+      "eventId": "01950000-0001-7000-8000-000000000006",
+      "eventType": "PRODUCT_SOFT_DELETED",
+      "aggregateType": "PRODUCT",
+      "aggregateId": "01950000-0040-7000-8000-000000000002",
+      "originBranchId": "01950000-0000-7000-8000-000000000001",
+      "occurredAtUtc": "2026-12-19T12:09:30Z",
+      "payload": {
+        "originBranchId": "01950000-0000-7000-8000-000000000001",
+        "productId": "01950000-0040-7000-8000-000000000002",
+        "catalogRevision": 2,
+        "deletedAt": "2026-12-19T12:09:30Z",
+        "updatedAt": "2026-12-19T12:09:30Z"
+      }
+    }
+  ]
+}

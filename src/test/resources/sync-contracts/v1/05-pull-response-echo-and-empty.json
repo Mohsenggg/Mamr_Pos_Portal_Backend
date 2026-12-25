@@ -1,0 +1,35 @@
+{
+  "echoResponse": {
+    "changes": [
+      {
+        "syncVersion": 205,
+        "entityType": "BRANCH_PRICE",
+        "entityId": "01950000-0070-7000-8000-000000000001",
+        "operation": "UPSERT",
+        "targetBranchId": "01950000-0000-7000-8000-000000000001",
+        "originBranchId": "01950000-0000-7000-8000-000000000001",
+        "createdAtUtc": "2026-12-19T12:20:00Z",
+        "payload": {
+          "originBranchId": "01950000-0000-7000-8000-000000000001",
+          "id": "01950000-0070-7000-8000-000000000001",
+          "branchId": "01950000-0000-7000-8000-000000000001",
+          "productId": "01950000-0040-7000-8000-000000000002",
+          "sellingPrice": 62.50,
+          "expectedMarkupPercentage": 30.21,
+          "priceVersion": 1,
+          "updatedAt": "2026-12-19T12:20:00Z",
+          "deletedAt": null
+        }
+      }
+    ],
+    "nextCursor": 205,
+    "hasMore": false,
+    "serverTimeUtc": "2026-12-19T12:20:05Z"
+  },
+  "emptyResponse": {
+    "changes": [],
+    "nextCursor": 205,
+    "hasMore": false,
+    "serverTimeUtc": "2026-12-19T12:21:00Z"
+  }
+}

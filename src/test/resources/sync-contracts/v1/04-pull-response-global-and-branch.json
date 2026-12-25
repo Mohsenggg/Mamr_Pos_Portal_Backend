@@ -1,0 +1,106 @@
+{
+  "changes": [
+    {
+      "syncVersion": 201,
+      "entityType": "CATEGORY",
+      "entityId": "01950000-0010-7000-8000-000000000001",
+      "operation": "UPSERT",
+      "targetBranchId": null,
+      "originBranchId": null,
+      "createdAtUtc": "2026-12-19T12:15:00Z",
+      "payload": {
+        "originBranchId": null,
+        "id": "01950000-0010-7000-8000-000000000001",
+        "name": "Detergents",
+        "code": "CAT-DET",
+        "updatedAt": "2026-12-19T12:15:00Z",
+        "deletedAt": null
+      }
+    },
+    {
+      "syncVersion": 202,
+      "entityType": "PRODUCT",
+      "entityId": "01950000-0040-7000-8000-000000000002",
+      "operation": "UPSERT",
+      "targetBranchId": null,
+      "originBranchId": null,
+      "createdAtUtc": "2026-12-19T12:16:00Z",
+      "payload": {
+        "originBranchId": null,
+        "id": "01950000-0040-7000-8000-000000000002",
+        "code": "SKU-ARIEL-LAV-1KG",
+        "name": "Ariel Lavender 1KG",
+        "type": "INVENTORY",
+        "status": "ACTIVE",
+        "categoryId": "01950000-0010-7000-8000-000000000001",
+        "productGroupId": "01950000-0030-7000-8000-000000000001",
+        "manufacturerId": "01950000-0050-7000-8000-000000000001",
+        "baseBuyingPrice": 52.00,
+        "baseSellingPrice": 65.00,
+        "expectedMarkupPercentage": 25.00,
+        "minStockLevel": 5.000,
+        "maxStockLevel": 50.000,
+        "imageUrl": null,
+        "catalogRevision": 3,
+        "createdAt": "2026-12-19T11:56:00Z",
+        "updatedAt": "2026-12-19T12:16:00Z",
+        "deletedAt": null,
+        "barcodes": [
+          {
+            "id": "01950000-0041-7000-8000-000000000001",
+            "barcode": "6221111110001",
+            "isPrimary": true,
+            "updatedAt": "2026-12-19T12:16:00Z",
+            "deletedAt": null
+          }
+        ],
+        "conversions": [],
+        "materials": [],
+        "supplierIds": []
+      }
+    },
+    {
+      "syncVersion": 203,
+      "entityType": "BRANCH_PRICE",
+      "entityId": "01950000-0070-7000-8000-000000000001",
+      "operation": "UPSERT",
+      "targetBranchId": "01950000-0000-7000-8000-000000000001",
+      "originBranchId": null,
+      "createdAtUtc": "2026-12-19T12:16:01Z",
+      "payload": {
+        "originBranchId": null,
+        "id": "01950000-0070-7000-8000-000000000001",
+        "branchId": "01950000-0000-7000-8000-000000000001",
+        "productId": "01950000-0040-7000-8000-000000000002",
+        "sellingPrice": 67.71,
+        "expectedMarkupPercentage": 30.21,
+        "priceVersion": 2,
+        "updatedAt": "2026-12-19T12:16:01Z",
+        "deletedAt": null
+      }
+    },
+    {
+      "syncVersion": 204,
+      "entityType": "BRANCH_PRICE",
+      "entityId": "01950000-0070-7000-8000-000000000002",
+      "operation": "SOFT_DELETE",
+      "targetBranchId": "01950000-0000-7000-8000-000000000001",
+      "originBranchId": null,
+      "createdAtUtc": "2026-12-19T12:17:00Z",
+      "payload": {
+        "originBranchId": null,
+        "id": "01950000-0070-7000-8000-000000000002",
+        "branchId": "01950000-0000-7000-8000-000000000001",
+        "productId": "01950000-0040-7000-8000-000000000003",
+        "sellingPrice": 70.00,
+        "expectedMarkupPercentage": 20.00,
+        "priceVersion": 3,
+        "updatedAt": "2026-12-19T12:17:00Z",
+        "deletedAt": "2026-12-19T12:17:00Z"
+      }
+    }
+  ],
+  "nextCursor": 204,
+  "hasMore": true,
+  "serverTimeUtc": "2026-12-19T12:17:05Z"
+}

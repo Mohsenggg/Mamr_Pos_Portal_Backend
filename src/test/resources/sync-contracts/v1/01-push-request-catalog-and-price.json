@@ -1,0 +1,136 @@
+{
+  "branchId": "01950000-0000-7000-8000-000000000001",
+  "sentAtUtc": "2026-12-19T12:00:00Z",
+  "events": [
+    {
+      "eventId": "01950000-0001-7000-8000-000000000001",
+      "eventType": "HIERARCHY_UPSERTED",
+      "aggregateType": "CATEGORY",
+      "aggregateId": "01950000-0010-7000-8000-000000000001",
+      "originBranchId": "01950000-0000-7000-8000-000000000001",
+      "occurredAtUtc": "2026-12-19T11:55:00Z",
+      "payload": {
+        "originBranchId": "01950000-0000-7000-8000-000000000001",
+        "id": "01950000-0010-7000-8000-000000000001",
+        "name": "Detergents",
+        "code": "CAT-DET",
+        "updatedAt": "2026-12-19T11:55:00Z",
+        "deletedAt": null
+      }
+    },
+    {
+      "eventId": "01950000-0001-7000-8000-000000000002",
+      "eventType": "HIERARCHY_UPSERTED",
+      "aggregateType": "BRAND",
+      "aggregateId": "01950000-0020-7000-8000-000000000001",
+      "originBranchId": "01950000-0000-7000-8000-000000000001",
+      "occurredAtUtc": "2026-12-19T11:55:10Z",
+      "payload": {
+        "originBranchId": "01950000-0000-7000-8000-000000000001",
+        "id": "01950000-0020-7000-8000-000000000001",
+        "categoryId": "01950000-0010-7000-8000-000000000001",
+        "name": "Ariel",
+        "code": "BR-ARIEL",
+        "updatedAt": "2026-12-19T11:55:10Z",
+        "deletedAt": null
+      }
+    },
+    {
+      "eventId": "01950000-0001-7000-8000-000000000003",
+      "eventType": "HIERARCHY_UPSERTED",
+      "aggregateType": "PRODUCT_GROUP",
+      "aggregateId": "01950000-0030-7000-8000-000000000001",
+      "originBranchId": "01950000-0000-7000-8000-000000000001",
+      "occurredAtUtc": "2026-12-19T11:55:20Z",
+      "payload": {
+        "originBranchId": "01950000-0000-7000-8000-000000000001",
+        "id": "01950000-0030-7000-8000-000000000001",
+        "categoryId": "01950000-0010-7000-8000-000000000001",
+        "brandId": "01950000-0020-7000-8000-000000000001",
+        "name": "Ariel 1KG Variants",
+        "code": "PG-ARIEL-1KG",
+        "isPriceUnified": true,
+        "updatedAt": "2026-12-19T11:55:20Z",
+        "deletedAt": null
+      }
+    },
+    {
+      "eventId": "01950000-0001-7000-8000-000000000004",
+      "eventType": "PRODUCT_UPSERTED",
+      "aggregateType": "PRODUCT",
+      "aggregateId": "01950000-0040-7000-8000-000000000002",
+      "originBranchId": "01950000-0000-7000-8000-000000000001",
+      "occurredAtUtc": "2026-12-19T11:56:00Z",
+      "payload": {
+        "originBranchId": "01950000-0000-7000-8000-000000000001",
+        "id": "01950000-0040-7000-8000-000000000002",
+        "code": "SKU-ARIEL-LAV-1KG",
+        "name": "Ariel Lavender 1KG",
+        "type": "INVENTORY",
+        "status": "ACTIVE",
+        "categoryId": "01950000-0010-7000-8000-000000000001",
+        "productGroupId": "01950000-0030-7000-8000-000000000001",
+        "manufacturerId": "01950000-0050-7000-8000-000000000001",
+        "baseBuyingPrice": 48.00,
+        "baseSellingPrice": 60.00,
+        "expectedMarkupPercentage": 25.00,
+        "minStockLevel": 5.000,
+        "maxStockLevel": 50.000,
+        "imageUrl": null,
+        "catalogRevision": 1,
+        "createdAt": "2026-12-19T11:56:00Z",
+        "updatedAt": "2026-12-19T11:56:00Z",
+        "deletedAt": null,
+        "barcodes": [
+          {
+            "id": "01950000-0041-7000-8000-000000000001",
+            "barcode": "6221111110001",
+            "isPrimary": true,
+            "updatedAt": "2026-12-19T11:56:00Z",
+            "deletedAt": null
+          },
+          {
+            "id": "01950000-0041-7000-8000-000000000002",
+            "barcode": "6221111110002",
+            "isPrimary": false,
+            "updatedAt": "2026-12-19T11:56:00Z",
+            "deletedAt": null
+          }
+        ],
+        "conversions": [
+          {
+            "id": "01950000-0042-7000-8000-000000000001",
+            "parentProductId": "01950000-0040-7000-8000-000000000001",
+            "childProductId": "01950000-0040-7000-8000-000000000002",
+            "parentQuantity": 1,
+            "childQuantity": 12,
+            "isDefault": true
+          }
+        ],
+        "materials": [],
+        "supplierIds": [
+          "01950000-0060-7000-8000-000000000001"
+        ]
+      }
+    },
+    {
+      "eventId": "01950000-0001-7000-8000-000000000005",
+      "eventType": "BRANCH_PRICE_UPDATED",
+      "aggregateType": "BRANCH_PRICE",
+      "aggregateId": "01950000-0070-7000-8000-000000000001",
+      "originBranchId": "01950000-0000-7000-8000-000000000001",
+      "occurredAtUtc": "2026-12-19T11:57:00Z",
+      "payload": {
+        "originBranchId": "01950000-0000-7000-8000-000000000001",
+        "id": "01950000-0070-7000-8000-000000000001",
+        "branchId": "01950000-0000-7000-8000-000000000001",
+        "productId": "01950000-0040-7000-8000-000000000002",
+        "sellingPrice": 62.50,
+        "expectedMarkupPercentage": 30.21,
+        "priceVersion": 1,
+        "updatedAt": "2026-12-19T11:57:00Z",
+        "deletedAt": null
+      }
+    }
+  ]
+}

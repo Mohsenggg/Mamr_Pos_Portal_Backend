@@ -1,0 +1,31 @@
+{
+  "unauthorized": {
+    "timestamp": "2026-12-19T12:30:00Z",
+    "status": 401,
+    "error": "Unauthorized",
+    "code": "UNAUTHORIZED",
+    "message": "Invalid or missing branch API token",
+    "fieldErrors": null,
+    "path": "/api/sync/v1/push"
+  },
+  "forbidden": {
+    "timestamp": "2026-12-19T12:30:01Z",
+    "status": 403,
+    "error": "Forbidden",
+    "code": "FORBIDDEN",
+    "message": "X-Branch-Id does not match authenticated branch token",
+    "fieldErrors": null,
+    "path": "/api/sync/v1/pull"
+  },
+  "validationError": {
+    "timestamp": "2026-12-19T12:30:02Z",
+    "status": 400,
+    "error": "Bad Request",
+    "code": "VALIDATION_ERROR",
+    "message": "Validation failed",
+    "fieldErrors": {
+      "events": "must not be empty"
+    },
+    "path": "/api/sync/v1/push"
+  }
+}

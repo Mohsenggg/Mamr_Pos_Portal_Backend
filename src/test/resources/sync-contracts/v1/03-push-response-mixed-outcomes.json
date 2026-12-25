@@ -1,0 +1,33 @@
+{
+  "serverTimeUtc": "2026-12-19T12:00:05Z",
+  "results": [
+    {
+      "eventId": "01950000-0001-7000-8000-000000000001",
+      "status": "APPLIED",
+      "assignedSyncVersion": 101,
+      "errorCode": null,
+      "message": null
+    },
+    {
+      "eventId": "01950000-0001-7000-8000-000000000002",
+      "status": "ALREADY_PROCESSED",
+      "assignedSyncVersion": null,
+      "errorCode": null,
+      "message": "Duplicate eventId ignored idempotently"
+    },
+    {
+      "eventId": "01950000-0001-7000-8000-000000000004",
+      "status": "CONFLICT_QUARANTINED",
+      "assignedSyncVersion": null,
+      "errorCode": "DUPLICATE_BARCODE",
+      "message": "Barcode 6221111110001 is already assigned to another active product"
+    },
+    {
+      "eventId": "01950000-0001-7000-8000-000000000005",
+      "status": "REJECTED_PERMANENT",
+      "assignedSyncVersion": null,
+      "errorCode": "INVALID_PAYLOAD",
+      "message": "sellingPrice must be non-negative"
+    }
+  ]
+}
