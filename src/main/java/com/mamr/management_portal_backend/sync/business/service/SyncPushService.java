@@ -46,6 +46,7 @@ import com.mamr.management_portal_backend.sync.presentation.dto.request.SyncPush
 import com.mamr.management_portal_backend.sync.presentation.dto.response.SyncEventResultDto;
 import com.mamr.management_portal_backend.sync.presentation.dto.response.SyncPushResponseDto;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -70,10 +71,12 @@ public class SyncPushService {
     private static final String STATUS_ALREADY_PROCESSED = "ALREADY_PROCESSED";
     private static final String STATUS_CONFLICT_QUARANTINED = "CONFLICT_QUARANTINED";
     private static final String STATUS_REJECTED_PERMANENT = "REJECTED_PERMANENT";
+    private static final String STATUS_RETRYABLE_ERROR = "RETRYABLE_ERROR";
 
     private static final String ERR_UNSUPPORTED_EVENT_TYPE = "UNSUPPORTED_EVENT_TYPE";
     private static final String ERR_INVALID_PAYLOAD = "INVALID_PAYLOAD";
     private static final String ERR_MISSING_DEPENDENCY = "MISSING_DEPENDENCY";
+    private static final String ERR_TRANSIENT_ERROR = "TRANSIENT_ERROR";
 
     private final TransactionTemplate requiresNewTx;
     private final SyncInboxRepository syncInboxRepository;
@@ -126,14 +129,124 @@ public class SyncPushService {
         List<SyncEventResultDto> results = new ArrayList<>(request.getEvents().size());
 
         for (SyncEventRequestDto event : request.getEvents()) {
-            SyncEventResultDto result = requiresNewTx.execute(status -> processEventInTransaction(authenticatedBranchId, event, explicitBranchPriceProductIds));
+            SyncEventResultDto result = executeEventIsolated(authenticatedBranchId, event, explicitBranchPriceProductIds);
             results.add(result);
         }
 
+        Instant completedAt = Instant.now();
+        try {
+            requiresNewTx.executeWithoutResult(status ->
+                    branchRepository.updatePushTelemetry(authenticatedBranchId, principal.getAppVersion(), completedAt)
+            );
+        } catch (RuntimeException ex) {
+            log.warn("Failed to update push telemetry for branchId={}: {}", authenticatedBranchId, ex.getMessage());
+        }
+
+        logBatchSummary(principal.getBranchCode(), results);
+
         return SyncPushResponseDto.builder()
-                .serverTimeUtc(Instant.now())
+                .serverTimeUtc(completedAt)
                 .results(results)
                 .build();
+    }
+
+    private SyncEventResultDto executeEventIsolated(UUID branchId, SyncEventRequestDto event, Set<UUID> explicitBranchPriceProductIds) {
+        try {
+            return requiresNewTx.execute(status -> processEventInTransaction(branchId, event, explicitBranchPriceProductIds));
+        } catch (DataIntegrityViolationException ex) {
+            return handleDataIntegrityFailure(branchId, event, ex);
+        } catch (RuntimeException ex) {
+            log.error("Transient failure processing sync eventId={} branchId={} type={}",
+                    event.getEventId(), branchId, event.getEventType(), ex);
+            return retryableErrorResult(event.getEventId(), "Temporary server error while processing event; safe to retry");
+        }
+    }
+
+    private SyncEventResultDto handleDataIntegrityFailure(UUID branchId, SyncEventRequestDto event, DataIntegrityViolationException ex) {
+        String raw = ex.getMostSpecificCause() != null && ex.getMostSpecificCause().getMessage() != null
+                ? ex.getMostSpecificCause().getMessage().toLowerCase()
+                : "";
+
+        if (raw.contains("sync_inbox_pkey") || raw.contains("sync_inbox")) {
+            return SyncEventResultDto.builder()
+                    .eventId(event.getEventId())
+                    .status(STATUS_ALREADY_PROCESSED)
+                    .message("Duplicate event already processed")
+                    .build();
+        }
+
+        SyncConflictType conflictType = resolveConcurrentConflictType(raw);
+        if (conflictType != null) {
+            String message = conflictType == SyncConflictType.DUPLICATE_BARCODE
+                    ? "Concurrent barcode collision detected with another active product"
+                    : "Concurrent unique key collision detected with another active record";
+            try {
+                return requiresNewTx.execute(status -> {
+                    if (syncInboxRepository.existsById(event.getEventId())) {
+                        return SyncEventResultDto.builder()
+                                .eventId(event.getEventId())
+                                .status(STATUS_ALREADY_PROCESSED)
+                                .message("Duplicate event already processed")
+                                .build();
+                    }
+                    return quarantineConflict(branchId, event, conflictType, event.getAggregateId().toString(), message);
+                });
+            } catch (RuntimeException quarantineEx) {
+                log.error("Failed to quarantine concurrent conflict for eventId={} branchId={}", event.getEventId(), branchId, quarantineEx);
+                return retryableErrorResult(event.getEventId(), "Temporary error while quarantining conflict; safe to retry");
+            }
+        }
+
+        log.warn("Data integrity violation processing sync eventId={} branchId={} type={}: {}",
+                event.getEventId(), branchId, event.getEventType(), raw);
+        return retryableErrorResult(event.getEventId(), "Temporary data integrity error; safe to retry");
+    }
+
+    private SyncConflictType resolveConcurrentConflictType(String lowerConstraintMessage) {
+        if (lowerConstraintMessage.contains("uq_product_barcodes_barcode_active")) {
+            return SyncConflictType.DUPLICATE_BARCODE;
+        }
+        if (lowerConstraintMessage.contains("uq_products_code_active")
+                || lowerConstraintMessage.contains("uq_product_categories_")
+                || lowerConstraintMessage.contains("uq_product_brands_")
+                || lowerConstraintMessage.contains("uq_product_groups_")
+                || lowerConstraintMessage.contains("uq_product_manufacturers_")
+                || lowerConstraintMessage.contains("uq_product_suppliers_")) {
+            return SyncConflictType.DUPLICATE_LOOKUP_KEY;
+        }
+        return null;
+    }
+
+    private SyncEventResultDto retryableErrorResult(UUID eventId, String message) {
+        return SyncEventResultDto.builder()
+                .eventId(eventId)
+                .status(STATUS_RETRYABLE_ERROR)
+                .errorCode(ERR_TRANSIENT_ERROR)
+                .message(message)
+                .build();
+    }
+
+    private void logBatchSummary(String branchCode, List<SyncEventResultDto> results) {
+        int applied = 0;
+        int alreadyProcessed = 0;
+        int quarantined = 0;
+        int rejected = 0;
+        int retryable = 0;
+        for (SyncEventResultDto result : results) {
+            if (result == null || result.getStatus() == null) {
+                continue;
+            }
+            switch (result.getStatus()) {
+                case STATUS_APPLIED -> applied++;
+                case STATUS_ALREADY_PROCESSED -> alreadyProcessed++;
+                case STATUS_CONFLICT_QUARANTINED -> quarantined++;
+                case STATUS_REJECTED_PERMANENT -> rejected++;
+                case STATUS_RETRYABLE_ERROR -> retryable++;
+                default -> { }
+            }
+        }
+        log.info("Sync push batch processed branch={} total={} applied={} alreadyProcessed={} quarantined={} rejected={} retryable={}",
+                branchCode, results.size(), applied, alreadyProcessed, quarantined, rejected, retryable);
     }
 
     // Per-event dispatcher
@@ -586,15 +699,24 @@ public class SyncPushService {
             productBarcodeRepository.flush();
         }
 
+        boolean hasIncomingPrimary = incomingBarcodes.stream()
+                .anyMatch(b -> b.getDeletedAt() == null && b.getBarcode() != null && !b.getBarcode().isBlank() && b.isPrimary());
+        boolean assignedFallbackPrimary = false;
+
         for (ProductUpsertPayloadDto.BarcodePayloadDto b : incomingBarcodes) {
             if (b.getDeletedAt() != null) {
                 continue;
             }
             String value = b.getBarcode().trim();
             Instant bUpdatedAt = b.getUpdatedAt() != null ? b.getUpdatedAt() : updatedAt;
+            boolean effectivePrimary = b.isPrimary();
+            if (!hasIncomingPrimary && !assignedFallbackPrimary) {
+                effectivePrimary = true;
+                assignedFallbackPrimary = true;
+            }
             ProductBarcode existing = activeByValue.get(value);
             if (existing != null) {
-                existing.setPrimary(b.isPrimary());
+                existing.setPrimary(effectivePrimary);
                 existing.setUpdatedAt(bUpdatedAt);
                 productBarcodeRepository.save(existing);
                 continue;
@@ -603,7 +725,7 @@ public class SyncPushService {
             ProductBarcode byId = b.getId() != null ? productBarcodeRepository.findById(b.getId()).orElse(null) : null;
             if (byId != null && byId.getProduct().getId().equals(product.getId())) {
                 byId.setBarcode(value);
-                byId.setPrimary(b.isPrimary());
+                byId.setPrimary(effectivePrimary);
                 byId.setUpdatedAt(bUpdatedAt);
                 byId.setDeletedAt(null);
                 productBarcodeRepository.save(byId);
@@ -613,7 +735,7 @@ public class SyncPushService {
                         .id(newId)
                         .product(product)
                         .barcode(value)
-                        .isPrimary(b.isPrimary())
+                        .isPrimary(effectivePrimary)
                         .updatedAt(bUpdatedAt)
                         .deletedAt(null)
                         .build());

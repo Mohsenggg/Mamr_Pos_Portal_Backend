@@ -32,4 +32,6 @@ public interface ProductBrandRepository extends JpaRepository<ProductBrand, UUID
 
     @Query("SELECT b FROM ProductBrand b WHERE b.category.id = :categoryId AND b.deletedAt IS NULL")
     List<ProductBrand> findActiveByCategoryId(@Param("categoryId") UUID categoryId);
+
+    long countByDeletedAtIsNull();
 }

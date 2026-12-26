@@ -5,6 +5,7 @@ import com.mamr.management_portal_backend.branch.business.security.BranchTokenAu
 import com.mamr.management_portal_backend.branch.business.security.BranchTokenHasher;
 import com.mamr.management_portal_backend.branch.persistence.repository.BranchRepository;
 import com.mamr.management_portal_backend.common.business.exception.ApiError;
+import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -49,7 +50,7 @@ public class SecurityConfig {
 
     public SecurityConfig(UserDetailsService userDetailsService, JwtService jwtService, BranchRepository branchRepository,
                           BranchTokenHasher branchTokenHasher, ObjectMapper objectMapper,
-                          @Value("${app.cors.allowed-origins:http://localhost:4300,http://localhost:4200}") String allowedOriginsCsv) {
+                          @Value("${app.cors.allowed-origins:}") String allowedOriginsCsv) {
         this.userDetailsService = userDetailsService;
         this.jwtService = jwtService;
         this.branchRepository = branchRepository;
@@ -109,6 +110,30 @@ public class SecurityConfig {
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .authenticationProvider(authenticationProvider)
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
+
+        return http.build();
+    }
+
+    // Order 3: Fallback deny-all chain for all non-/api/** routes (allows internal Servlet ERROR dispatches only)
+
+    @Bean
+    @Order(3)
+    public SecurityFilterChain fallbackSecurityFilterChain(HttpSecurity http) throws Exception {
+        http
+                .securityMatcher("/**")
+                .csrf(AbstractHttpConfigurer::disable)
+                .cors(AbstractHttpConfigurer::disable)
+                .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .anyRequest().denyAll()
+                )
+                .exceptionHandling(exception -> exception
+                        .authenticationEntryPoint(authenticationEntryPoint())
+                        .accessDeniedHandler(accessDeniedHandler())
+                )
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .formLogin(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable);
 
         return http.build();
     }

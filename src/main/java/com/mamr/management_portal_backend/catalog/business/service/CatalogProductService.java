@@ -30,9 +30,9 @@ import com.mamr.management_portal_backend.common.business.util.PaginationUtils;
 import com.mamr.management_portal_backend.common.business.util.PricingCalculator;
 import com.mamr.management_portal_backend.common.business.util.UuidV7Generator;
 import com.mamr.management_portal_backend.common.presentation.dto.PageResponseDto;
-import com.mamr.management_portal_backend.pricing.business.event.PortalBranchPriceChangeEvent;
 import com.mamr.management_portal_backend.pricing.persistence.model.BranchProductPrice;
 import com.mamr.management_portal_backend.pricing.persistence.repository.BranchProductPriceRepository;
+import com.mamr.management_portal_backend.sync.business.event.ChangeLogRecorder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -71,6 +71,7 @@ public class CatalogProductService {
     private final BranchProductPriceRepository branchProductPriceRepository;
     private final CatalogMapper catalogMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final ChangeLogRecorder changeLogRecorder;
 
     // Product read operations
 
@@ -221,17 +222,21 @@ public class CatalogProductService {
         product.setUpdatedAt(now);
 
         Product saved = productRepository.saveAndFlush(product);
-        eventPublisher.publishEvent(PortalCatalogChangeEvent.productUpserted(saved.getId(), now));
 
-        // When baseBuyingPrice changed, recalculate all active custom branch prices for this product
-        if (buyingPriceChanged) {
-            recalculateCustomBranchPrices(saved, effectiveBuying, previousMarkup, now);
-        }
+        List<BranchProductPrice> updatedOverrides = buyingPriceChanged
+                ? recalculateCustomBranchPrices(saved, effectiveBuying, previousMarkup, now)
+                : List.of();
 
-        // Propagate global baseSellingPrice to unified group siblings only when explicitly opted in
-        if (propagateGroupSellingPrice && saved.getProductGroup() != null && saved.getProductGroup().isPriceUnified()) {
-            propagateBaseSellingPriceToUnifiedSiblings(saved.getProductGroup().getId(), saved.getId(), saved.getBaseSellingPrice(), now);
-        }
+        List<Product> updatedSiblings = (propagateGroupSellingPrice && saved.getProductGroup() != null && saved.getProductGroup().isPriceUnified())
+                ? propagateBaseSellingPriceToUnifiedSiblings(saved.getProductGroup().getId(), saved.getId(), saved.getBaseSellingPrice(), now)
+                : List.of();
+
+        // Batch-record change logs at the end of the transaction to minimize advisory lock hold duration
+        List<Product> productsToLog = new ArrayList<>(1 + updatedSiblings.size());
+        productsToLog.add(saved);
+        productsToLog.addAll(updatedSiblings);
+        changeLogRecorder.appendProductUpsertsBatch(productsToLog, now);
+        changeLogRecorder.appendBranchPriceChangesBatch(updatedOverrides, "UPSERT", now);
 
         return new ProductIdResponse(saved.getId());
     }
@@ -260,8 +265,11 @@ public class CatalogProductService {
 
     // Buying-price cascade and opt-in unified sibling propagation helpers
 
-    private void recalculateCustomBranchPrices(Product product, BigDecimal newBuyingPrice, BigDecimal fallbackMarkup, Instant now) {
+    private List<BranchProductPrice> recalculateCustomBranchPrices(Product product, BigDecimal newBuyingPrice, BigDecimal fallbackMarkup, Instant now) {
         List<BranchProductPrice> activeOverrides = branchProductPriceRepository.findActiveByProductId(product.getId());
+        if (activeOverrides.isEmpty()) {
+            return List.of();
+        }
         for (BranchProductPrice bpp : activeOverrides) {
             BigDecimal markup = bpp.getExpectedMarkupPercentage() != null
                     ? bpp.getExpectedMarkupPercentage()
@@ -270,25 +278,25 @@ public class CatalogProductService {
             bpp.setSellingPrice(recalculatedSelling);
             bpp.setPriceVersion(bpp.getPriceVersion() + 1L);
             bpp.setUpdatedAt(now);
-            BranchProductPrice savedBpp = branchProductPriceRepository.saveAndFlush(bpp);
-            eventPublisher.publishEvent(PortalBranchPriceChangeEvent.upserted(savedBpp.getId(), savedBpp.getBranch().getId(), now));
         }
+        return branchProductPriceRepository.saveAllAndFlush(activeOverrides);
     }
 
-    private void propagateBaseSellingPriceToUnifiedSiblings(UUID groupId, UUID excludeProductId, BigDecimal targetSellingPrice, Instant now) {
+    private List<Product> propagateBaseSellingPriceToUnifiedSiblings(UUID groupId, UUID excludeProductId, BigDecimal targetSellingPrice, Instant now) {
         BigDecimal normalizedSelling = PricingCalculator.normalizeMoney(targetSellingPrice);
-        List<Product> siblings = productRepository.findByProductGroupIdAndDeletedAtIsNull(groupId);
+        List<Product> siblings = productRepository.findByProductGroupIdAndDeletedAtIsNull(groupId).stream()
+                .filter(sibling -> !sibling.getId().equals(excludeProductId))
+                .toList();
+        if (siblings.isEmpty()) {
+            return List.of();
+        }
         for (Product sibling : siblings) {
-            if (sibling.getId().equals(excludeProductId)) {
-                continue;
-            }
             sibling.setBaseSellingPrice(normalizedSelling);
             sibling.setExpectedMarkupPercentage(PricingCalculator.calculateMarkupPercentage(sibling.getBaseBuyingPrice(), normalizedSelling));
             sibling.setCatalogRevision(sibling.getCatalogRevision() + 1L);
             sibling.setUpdatedAt(now);
-            productRepository.saveAndFlush(sibling);
-            eventPublisher.publishEvent(PortalCatalogChangeEvent.productUpserted(sibling.getId(), now));
         }
+        return productRepository.saveAllAndFlush(siblings);
     }
 
     // Validation helpers

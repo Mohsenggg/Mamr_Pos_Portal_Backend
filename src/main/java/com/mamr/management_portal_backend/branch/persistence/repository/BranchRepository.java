@@ -33,4 +33,14 @@ public interface BranchRepository extends JpaRepository<Branch, UUID>, JpaSpecif
              WHERE id = :branchId
             """, nativeQuery = true)
     int updateSyncTelemetry(@Param("branchId") UUID branchId, @Param("sinceVersion") long sinceVersion, @Param("appVersion") String appVersion, @Param("syncTime") Instant syncTime);
+
+    @Modifying
+    @Query(value = """
+            UPDATE branches
+               SET last_sync_at = :syncTime,
+                   app_version = :appVersion,
+                   updated_at = :syncTime
+             WHERE id = :branchId
+            """, nativeQuery = true)
+    int updatePushTelemetry(@Param("branchId") UUID branchId, @Param("appVersion") String appVersion, @Param("syncTime") Instant syncTime);
 }

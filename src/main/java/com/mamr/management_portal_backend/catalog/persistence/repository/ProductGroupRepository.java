@@ -42,4 +42,6 @@ public interface ProductGroupRepository extends JpaRepository<ProductGroup, UUID
 
     @Query("SELECT g FROM ProductGroup g WHERE g.brand.id = :brandId AND g.deletedAt IS NULL")
     List<ProductGroup> findActiveByBrandId(@Param("brandId") UUID brandId);
+
+    long countByDeletedAtIsNull();
 }

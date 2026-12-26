@@ -24,14 +24,27 @@ public class PortalAdminInitializer implements ApplicationRunner {
     @Value("${app.bootstrap.admin.username:admin}")
     private String adminUsername;
 
-    @Value("${app.bootstrap.admin.password:admin123}")
+    @Value("${app.bootstrap.admin.password:}")
     private String adminPassword;
+
+    @Value("${app.bootstrap.admin.min-password-length:10}")
+    private int minPasswordLength;
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
         if (userRepository.count() > 0) {
             return;
+        }
+
+        if (adminUsername == null || adminUsername.isBlank()) {
+            throw new IllegalStateException("app.bootstrap.admin.username must be configured for initial admin bootstrap");
+        }
+        if (adminPassword == null || adminPassword.isBlank()) {
+            throw new IllegalStateException("app.bootstrap.admin.password (PORTAL_ADMIN_PASSWORD) must be configured for initial admin bootstrap");
+        }
+        if (adminPassword.length() < minPasswordLength) {
+            throw new IllegalStateException("app.bootstrap.admin.password must be at least " + minPasswordLength + " characters");
         }
 
         User admin = User.builder()

@@ -24,4 +24,6 @@ public interface ProductCategoryRepository extends JpaRepository<ProductCategory
     boolean existsByCodeIgnoreCaseAndDeletedAtIsNull(String code);
 
     boolean existsByCodeIgnoreCaseAndDeletedAtIsNullAndIdNot(String code, UUID id);
+
+    long countByDeletedAtIsNull();
 }

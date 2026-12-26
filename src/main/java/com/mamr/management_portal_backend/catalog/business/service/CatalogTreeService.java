@@ -33,6 +33,9 @@ import com.mamr.management_portal_backend.common.business.util.UuidV7Generator;
 import com.mamr.management_portal_backend.common.presentation.dto.PageResponseDto;
 import com.mamr.management_portal_backend.pricing.persistence.model.BranchProductPrice;
 import com.mamr.management_portal_backend.pricing.persistence.repository.BranchProductPriceRepository;
+import com.mamr.management_portal_backend.sync.business.event.ChangeLogRecorder;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -73,6 +76,8 @@ public class CatalogTreeService {
     private final BranchProductPriceRepository branchProductPriceRepository;
     private final CatalogMapper catalogMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final ChangeLogRecorder changeLogRecorder;
+    private final EntityManager entityManager;
 
     // Tree read operations
 
@@ -86,11 +91,17 @@ public class CatalogTreeService {
         List<ProductCategory> allCategories = categoryRepository.findAllByDeletedAtIsNullOrderByNameAsc();
         List<ProductBrand> allBrands = brandRepository.findAllActiveWithCategory();
         List<ProductGroup> allGroups = productGroupRepository.findAllActiveWithBrandAndCategory();
-        List<Product> allProducts = fetchProducts ? productRepository.findAllActiveForTree() : Collections.emptyList();
+        boolean hasDbProductFilter = categoryId != null || brandId != null || status != null;
+        List<Product> allProducts = fetchProducts
+                ? (hasDbProductFilter ? findActiveProductsForTreeFiltered(categoryId, brandId, status) : productRepository.findAllActiveForTree())
+                : Collections.emptyList();
 
         Map<UUID, List<ProductBarcode>> barcodesByProduct = Collections.emptyMap();
         if (fetchProducts && !allProducts.isEmpty()) {
-            barcodesByProduct = groupBarcodesByProduct(productBarcodeRepository.findAllActiveForActiveProducts());
+            List<ProductBarcode> barcodes = hasDbProductFilter
+                    ? productBarcodeRepository.findActiveByProductIds(allProducts.stream().map(Product::getId).toList())
+                    : productBarcodeRepository.findAllActiveForActiveProducts();
+            barcodesByProduct = groupBarcodesByProduct(barcodes);
         }
 
         Map<UUID, List<TreeProductItemDto>> productsByGroupId = new HashMap<>();
@@ -254,7 +265,41 @@ public class CatalogTreeService {
     }
 
     public ProductTreeStatisticsDto getTreeStatistics() {
-        return getFullTree(new TreeSearchFilter()).getStatistics();
+        return ProductTreeStatisticsDto.builder()
+                .totalCategories(categoryRepository.countByDeletedAtIsNull())
+                .totalBrands(brandRepository.countByDeletedAtIsNull())
+                .totalGroups(productGroupRepository.countByDeletedAtIsNull())
+                .totalProducts(productRepository.countByDeletedAtIsNull())
+                .activeProductsCount(productRepository.countByStatusAndDeletedAtIsNull(ProductStatus.ACTIVE))
+                .build();
+    }
+
+    private List<Product> findActiveProductsForTreeFiltered(UUID categoryId, UUID brandId, ProductStatus status) {
+        StringBuilder jpql = new StringBuilder(
+                "SELECT p FROM Product p LEFT JOIN FETCH p.category LEFT JOIN FETCH p.manufacturer LEFT JOIN FETCH p.productGroup pg LEFT JOIN pg.brand b WHERE p.deletedAt IS NULL"
+        );
+        Map<String, Object> params = new HashMap<>();
+        if (categoryId != null) {
+            if (VIRTUAL_UNASSIGNED_CATEGORY_ID.equals(categoryId)) {
+                jpql.append(" AND p.category IS NULL AND p.productGroup IS NULL");
+            } else {
+                jpql.append(" AND (p.category.id = :categoryId OR pg.category.id = :categoryId OR b.category.id = :categoryId)");
+                params.put("categoryId", categoryId);
+            }
+        }
+        if (brandId != null) {
+            jpql.append(" AND b.id = :brandId");
+            params.put("brandId", brandId);
+        }
+        if (status != null) {
+            jpql.append(" AND p.status = :status");
+            params.put("status", status);
+        }
+        jpql.append(" ORDER BY p.name ASC");
+
+        TypedQuery<Product> query = entityManager.createQuery(jpql.toString(), Product.class);
+        params.forEach(query::setParameter);
+        return query.getResultList();
     }
 
     public List<CategoryTreeNodeDto> getCategorySummaries() {
@@ -627,32 +672,31 @@ public class CatalogTreeService {
         brand.setCategory(targetCategory);
         brand.setUpdatedAt(now);
         brandRepository.saveAndFlush(brand);
-        eventPublisher.publishEvent(PortalCatalogChangeEvent.hierarchyUpserted("BRAND", brand.getId(), now));
 
         List<ProductGroup> groups = productGroupRepository.findActiveByBrandId(brandId);
+        List<UUID> groupIds = new ArrayList<>(groups.size());
+        List<Product> products = Collections.emptyList();
         if (!groups.isEmpty()) {
-            List<UUID> groupIds = new ArrayList<>(groups.size());
             for (ProductGroup g : groups) {
                 g.setCategory(targetCategory);
                 g.setUpdatedAt(now);
                 groupIds.add(g.getId());
             }
             productGroupRepository.saveAllAndFlush(groups);
-            for (ProductGroup g : groups) {
-                eventPublisher.publishEvent(PortalCatalogChangeEvent.hierarchyUpserted("PRODUCT_GROUP", g.getId(), now));
-            }
 
-            List<Product> products = productRepository.findByProductGroupIdInAndDeletedAtIsNull(groupIds);
+            products = productRepository.findByProductGroupIdInAndDeletedAtIsNull(groupIds);
             for (Product product : products) {
                 product.setCategory(targetCategory);
                 product.setCatalogRevision(product.getCatalogRevision() + 1L);
                 product.setUpdatedAt(now);
             }
             productRepository.saveAllAndFlush(products);
-            for (Product product : products) {
-                eventPublisher.publishEvent(PortalCatalogChangeEvent.productUpserted(product.getId(), now));
-            }
         }
+
+        // Record change logs after all DB updates complete so the exclusive advisory lock is held minimally
+        eventPublisher.publishEvent(PortalCatalogChangeEvent.hierarchyUpserted("BRAND", brand.getId(), now));
+        changeLogRecorder.appendHierarchyUpsertsBatch("PRODUCT_GROUP", groupIds, now);
+        changeLogRecorder.appendProductUpsertsBatch(products, now);
     }
 
     @Transactional
@@ -675,20 +719,20 @@ public class CatalogTreeService {
         group.setCategory(targetCategory);
         group.setUpdatedAt(now);
         productGroupRepository.saveAndFlush(group);
-        eventPublisher.publishEvent(PortalCatalogChangeEvent.hierarchyUpserted("PRODUCT_GROUP", group.getId(), now));
 
+        List<Product> products = Collections.emptyList();
         if (targetCategory != null) {
-            List<Product> products = productRepository.findByProductGroupIdAndDeletedAtIsNull(groupId);
+            products = productRepository.findByProductGroupIdAndDeletedAtIsNull(groupId);
             for (Product product : products) {
                 product.setCategory(targetCategory);
                 product.setCatalogRevision(product.getCatalogRevision() + 1L);
                 product.setUpdatedAt(now);
             }
             productRepository.saveAllAndFlush(products);
-            for (Product product : products) {
-                eventPublisher.publishEvent(PortalCatalogChangeEvent.productUpserted(product.getId(), now));
-            }
         }
+
+        eventPublisher.publishEvent(PortalCatalogChangeEvent.hierarchyUpserted("PRODUCT_GROUP", group.getId(), now));
+        changeLogRecorder.appendProductUpsertsBatch(products, now);
     }
 
     @Transactional
@@ -734,9 +778,7 @@ public class CatalogTreeService {
             product.setUpdatedAt(now);
         }
         productRepository.saveAllAndFlush(products);
-        for (Product product : products) {
-            eventPublisher.publishEvent(PortalCatalogChangeEvent.productUpserted(product.getId(), now));
-        }
+        changeLogRecorder.appendProductUpsertsBatch(products, now);
 
         return BulkMoveProductsResponse.builder()
                 .movedCount(products.size())
@@ -835,10 +877,7 @@ public class CatalogTreeService {
             product.setUpdatedAt(now);
         }
         productRepository.saveAllAndFlush(products);
-
-        for (Product product : products) {
-            eventPublisher.publishEvent(PortalCatalogChangeEvent.productUpserted(product.getId(), now));
-        }
+        changeLogRecorder.appendProductUpsertsBatch(products, now);
     }
 
     // Tree mapping, filtering, and statistics helpers

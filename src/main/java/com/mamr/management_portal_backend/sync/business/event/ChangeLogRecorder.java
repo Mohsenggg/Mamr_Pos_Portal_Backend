@@ -4,8 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mamr.management_portal_backend.catalog.business.event.PortalCatalogChangeEvent;
 import com.mamr.management_portal_backend.catalog.persistence.model.Product;
+import com.mamr.management_portal_backend.catalog.persistence.model.ProductBarcode;
 import com.mamr.management_portal_backend.catalog.persistence.model.ProductBrand;
 import com.mamr.management_portal_backend.catalog.persistence.model.ProductCategory;
+import com.mamr.management_portal_backend.catalog.persistence.model.ProductConversion;
 import com.mamr.management_portal_backend.catalog.persistence.model.ProductGroup;
 import com.mamr.management_portal_backend.catalog.persistence.model.ProductManufacturer;
 import com.mamr.management_portal_backend.catalog.persistence.model.ProductSupplier;
@@ -34,7 +36,10 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Component
@@ -83,11 +88,9 @@ public class ChangeLogRecorder {
     // Advisory-locked central_change_log writer shared by Portal events and SyncPushService
 
     public Long appendChangeLog(String entityType, UUID entityId, String operation, UUID targetBranchId, Object payloadDto, Instant createdAt) {
-        entityManager.createNativeQuery("SELECT pg_advisory_xact_lock(:lockId)")
-                .setParameter("lockId", SYNC_LOG_ADVISORY_LOCK_ID)
-                .getSingleResult();
-
         JsonNode payloadJson = objectMapper.valueToTree(payloadDto);
+        acquireExclusiveSyncLock();
+
         CentralChangeLog entry = CentralChangeLog.builder()
                 .entityType(entityType)
                 .entityId(entityId)
@@ -99,6 +102,97 @@ public class ChangeLogRecorder {
 
         CentralChangeLog saved = centralChangeLogRepository.saveAndFlush(entry);
         return saved.getSyncVersion();
+    }
+
+    // Batch change-log writers: prefetch all associations and serialize payloads BEFORE acquiring the advisory lock
+
+    public void appendProductUpsertsBatch(List<Product> products, Instant createdAt) {
+        if (products == null || products.isEmpty()) {
+            return;
+        }
+        Instant effectiveCreatedAt = createdAt != null ? createdAt : Instant.now();
+        List<UUID> productIds = products.stream().map(Product::getId).toList();
+
+        Map<UUID, List<ProductBarcode>> barcodesByProduct = new HashMap<>();
+        for (ProductBarcode pb : productBarcodeRepository.findActiveByProductIds(productIds)) {
+            barcodesByProduct.computeIfAbsent(pb.getProduct().getId(), k -> new ArrayList<>()).add(pb);
+        }
+
+        Map<UUID, List<ProductConversion>> conversionsByChild = new HashMap<>();
+        for (ProductConversion conv : productConversionRepository.findByChildProductIdInWithParent(productIds)) {
+            conversionsByChild.computeIfAbsent(conv.getChildProduct().getId(), k -> new ArrayList<>()).add(conv);
+        }
+
+        List<CentralChangeLog> entries = new ArrayList<>(products.size());
+        for (Product product : products) {
+            ProductUpsertPayloadDto payloadDto = assembleProductUpsertPayload(
+                    null,
+                    product,
+                    barcodesByProduct.getOrDefault(product.getId(), List.of()),
+                    conversionsByChild.getOrDefault(product.getId(), List.of())
+            );
+            entries.add(CentralChangeLog.builder()
+                    .entityType("PRODUCT")
+                    .entityId(product.getId())
+                    .operation("UPSERT")
+                    .targetBranchId(null)
+                    .payload(objectMapper.valueToTree(payloadDto))
+                    .createdAt(effectiveCreatedAt)
+                    .build());
+        }
+
+        acquireExclusiveSyncLock();
+        centralChangeLogRepository.saveAllAndFlush(entries);
+    }
+
+    public void appendBranchPriceChangesBatch(List<BranchProductPrice> prices, String operation, Instant createdAt) {
+        if (prices == null || prices.isEmpty()) {
+            return;
+        }
+        Instant effectiveCreatedAt = createdAt != null ? createdAt : Instant.now();
+        List<CentralChangeLog> entries = new ArrayList<>(prices.size());
+        for (BranchProductPrice price : prices) {
+            BranchPricePayloadDto payloadDto = buildBranchPricePayload(null, price);
+            entries.add(CentralChangeLog.builder()
+                    .entityType("BRANCH_PRICE")
+                    .entityId(price.getId())
+                    .operation(operation)
+                    .targetBranchId(price.getBranch().getId())
+                    .payload(objectMapper.valueToTree(payloadDto))
+                    .createdAt(effectiveCreatedAt)
+                    .build());
+        }
+
+        acquireExclusiveSyncLock();
+        centralChangeLogRepository.saveAllAndFlush(entries);
+    }
+
+    public void appendHierarchyUpsertsBatch(String entityType, List<UUID> entityIds, Instant createdAt) {
+        if (entityIds == null || entityIds.isEmpty()) {
+            return;
+        }
+        Instant effectiveCreatedAt = createdAt != null ? createdAt : Instant.now();
+        List<CentralChangeLog> entries = new ArrayList<>(entityIds.size());
+        for (UUID entityId : entityIds) {
+            HierarchyPayloadDto payloadDto = buildHierarchyPayload(null, entityType, entityId);
+            entries.add(CentralChangeLog.builder()
+                    .entityType(entityType)
+                    .entityId(entityId)
+                    .operation("UPSERT")
+                    .targetBranchId(null)
+                    .payload(objectMapper.valueToTree(payloadDto))
+                    .createdAt(effectiveCreatedAt)
+                    .build());
+        }
+
+        acquireExclusiveSyncLock();
+        centralChangeLogRepository.saveAllAndFlush(entries);
+    }
+
+    private void acquireExclusiveSyncLock() {
+        entityManager.createNativeQuery("SELECT pg_advisory_xact_lock(:lockId)")
+                .setParameter("lockId", SYNC_LOG_ADVISORY_LOCK_ID)
+                .getSingleResult();
     }
 
     // Canonical sync payload builders
@@ -175,7 +269,15 @@ public class ChangeLogRecorder {
         Product product = productRepository.findById(productId)
                 .orElseThrow(() -> new IllegalStateException("Product not found for change log: " + productId));
 
-        List<ProductUpsertPayloadDto.BarcodePayloadDto> barcodes = productBarcodeRepository.findActiveByProductId(productId).stream()
+        List<ProductBarcode> activeBarcodes = productBarcodeRepository.findActiveByProductId(productId);
+        List<ProductConversion> conversions = productConversionRepository.findByChildProductIdWithParent(productId);
+        return assembleProductUpsertPayload(originBranchId, product, activeBarcodes, conversions);
+    }
+
+    private ProductUpsertPayloadDto assembleProductUpsertPayload(UUID originBranchId, Product product,
+                                                                 List<ProductBarcode> activeBarcodes,
+                                                                 List<ProductConversion> conversionEntities) {
+        List<ProductUpsertPayloadDto.BarcodePayloadDto> barcodes = activeBarcodes.stream()
                 .map(b -> ProductUpsertPayloadDto.BarcodePayloadDto.builder()
                         .id(b.getId())
                         .barcode(b.getBarcode())
@@ -185,7 +287,7 @@ public class ChangeLogRecorder {
                         .build())
                 .toList();
 
-        List<ProductUpsertPayloadDto.ConversionPayloadDto> conversions = productConversionRepository.findByChildProductIdWithParent(productId).stream()
+        List<ProductUpsertPayloadDto.ConversionPayloadDto> conversions = conversionEntities.stream()
                 .map(c -> ProductUpsertPayloadDto.ConversionPayloadDto.builder()
                         .id(c.getId())
                         .parentProductId(c.getParentProduct().getId())

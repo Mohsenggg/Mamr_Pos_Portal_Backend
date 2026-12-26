@@ -109,6 +109,13 @@ public class GlobalExceptionHandler {
         return buildError(HttpStatus.CONFLICT, "DATA_INTEGRITY_CONFLICT", message, null, request.getRequestURI());
     }
 
+    // 429 Too Many Requests handler
+
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ApiError> handleTooManyRequests(TooManyRequestsException ex, HttpServletRequest request) {
+        return buildError(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS", ex.getMessage(), null, request.getRequestURI());
+    }
+
     // 500 Fallback handler
 
     @ExceptionHandler(Exception.class)

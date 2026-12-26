@@ -2,7 +2,6 @@ package com.mamr.management_portal_backend.pricing.business.service;
 
 import com.mamr.management_portal_backend.branch.persistence.model.Branch;
 import com.mamr.management_portal_backend.branch.persistence.repository.BranchRepository;
-import com.mamr.management_portal_backend.catalog.business.event.PortalCatalogChangeEvent;
 import com.mamr.management_portal_backend.catalog.business.mapper.CatalogMapper;
 import com.mamr.management_portal_backend.catalog.persistence.model.Product;
 import com.mamr.management_portal_backend.catalog.persistence.model.ProductBarcode;
@@ -27,6 +26,7 @@ import com.mamr.management_portal_backend.pricing.presentation.dto.response.Bran
 import com.mamr.management_portal_backend.pricing.presentation.dto.response.BranchPriceResponseDto;
 import com.mamr.management_portal_backend.pricing.presentation.dto.response.GroupedPricingMatrixRowDto;
 import com.mamr.management_portal_backend.pricing.presentation.dto.response.PricingMatrixRowDto;
+import com.mamr.management_portal_backend.sync.business.event.ChangeLogRecorder;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import lombok.RequiredArgsConstructor;
@@ -68,6 +68,7 @@ public class PricingMatrixService {
     private final BranchProductPriceRepository branchProductPriceRepository;
     private final CatalogMapper catalogMapper;
     private final ApplicationEventPublisher eventPublisher;
+    private final ChangeLogRecorder changeLogRecorder;
 
     // Pricing Matrix read operations
 
@@ -80,12 +81,9 @@ public class PricingMatrixService {
         String orderByClause = buildMatrixOrderByClause(normalized.getSort());
 
         String baseFrom = " FROM Branch b CROSS JOIN Product p LEFT JOIN p.productGroup pg LEFT JOIN BranchProductPrice bpp ON bpp.branch = b AND bpp.product = p AND bpp.deletedAt IS NULL ";
-        String countJpql = "SELECT COUNT(b.id)" + baseFrom + whereClause;
         String selectJpql = "SELECT b, p, pg, bpp" + baseFrom + whereClause + orderByClause;
 
-        TypedQuery<Long> countQuery = entityManager.createQuery(countJpql, Long.class);
-        params.forEach(countQuery::setParameter);
-        long total = countQuery.getSingleResult();
+        long total = countPricingMatrixRows(filter, baseFrom, whereClause, params);
 
         if (total == 0L) {
             Page<PricingMatrixRowDto> emptyPage = new PageImpl<>(Collections.emptyList(), normalized, 0L);
@@ -257,14 +255,12 @@ public class PricingMatrixService {
             targetProducts.add(product);
         }
 
-        int clearedOverrides = 0;
+        List<BranchProductPrice> clearedOverrides = new ArrayList<>();
         for (Product target : targetProducts) {
             target.setBaseSellingPrice(targetSelling);
             target.setExpectedMarkupPercentage(PricingCalculator.calculateMarkupPercentage(target.getBaseBuyingPrice(), targetSelling));
             target.setCatalogRevision(target.getCatalogRevision() + 1L);
             target.setUpdatedAt(now);
-            productRepository.saveAndFlush(target);
-            eventPublisher.publishEvent(PortalCatalogChangeEvent.productUpserted(target.getId(), now));
 
             if (request.getMode() == ApplyPricingMode.OVERWRITE_ALL) {
                 List<BranchProductPrice> activeOverrides = branchProductPriceRepository.findActiveByProductId(target.getId());
@@ -272,18 +268,25 @@ public class PricingMatrixService {
                     bpp.setDeletedAt(now);
                     bpp.setPriceVersion(bpp.getPriceVersion() + 1L);
                     bpp.setUpdatedAt(now);
-                    BranchProductPrice savedBpp = branchProductPriceRepository.saveAndFlush(bpp);
-                    eventPublisher.publishEvent(PortalBranchPriceChangeEvent.softDeleted(savedBpp.getId(), savedBpp.getBranch().getId(), now));
-                    clearedOverrides++;
+                    clearedOverrides.add(bpp);
                 }
             }
         }
 
+        List<Product> savedTargets = productRepository.saveAllAndFlush(targetProducts);
+        List<BranchProductPrice> savedClearedOverrides = clearedOverrides.isEmpty()
+                ? List.of()
+                : branchProductPriceRepository.saveAllAndFlush(clearedOverrides);
+
+        // Batch-record change logs at end of transaction to minimize exclusive advisory lock duration
+        changeLogRecorder.appendProductUpsertsBatch(savedTargets, now);
+        changeLogRecorder.appendBranchPriceChangesBatch(savedClearedOverrides, "SOFT_DELETE", now);
+
         return ApplyAllPricingResponse.builder()
                 .mode(request.getMode())
                 .sellingPrice(targetSelling)
-                .updatedProductsCount(targetProducts.size())
-                .clearedOverridesCount(clearedOverrides)
+                .updatedProductsCount(savedTargets.size())
+                .clearedOverridesCount(savedClearedOverrides.size())
                 .build();
     }
 
@@ -330,6 +333,44 @@ public class PricingMatrixService {
     }
 
     // Matrix query & mapping helpers
+
+    private long countPricingMatrixRows(PricingMatrixFilter filter, String baseFrom, String whereClause, Map<String, Object> params) {
+        boolean hasPriceSource = filter != null && filter.getPriceSource() != null;
+        boolean hasQuery = filter != null && filter.getQuery() != null && !filter.getQuery().trim().isEmpty();
+
+        if (!hasPriceSource && !hasQuery) {
+            long branchCount = (filter != null && filter.getBranchId() != null)
+                    ? (branchRepository.existsById(filter.getBranchId()) ? 1L : 0L)
+                    : branchRepository.count();
+            if (branchCount == 0L) {
+                return 0L;
+            }
+            Map<String, Object> productParams = new HashMap<>();
+            StringBuilder productWhere = new StringBuilder(" WHERE p.deletedAt IS NULL");
+            if (filter != null) {
+                if (filter.getProductId() != null) {
+                    productWhere.append(" AND p.id = :productId");
+                    productParams.put("productId", filter.getProductId());
+                }
+                if (filter.getCategoryId() != null) {
+                    productWhere.append(" AND p.category.id = :categoryId");
+                    productParams.put("categoryId", filter.getCategoryId());
+                }
+                if (filter.getProductGroupId() != null) {
+                    productWhere.append(" AND p.productGroup.id = :productGroupId");
+                    productParams.put("productGroupId", filter.getProductGroupId());
+                }
+            }
+            TypedQuery<Long> productCountQuery = entityManager.createQuery("SELECT COUNT(p.id) FROM Product p" + productWhere, Long.class);
+            productParams.forEach(productCountQuery::setParameter);
+            return branchCount * productCountQuery.getSingleResult();
+        }
+
+        String countJpql = "SELECT COUNT(b.id)" + baseFrom + whereClause;
+        TypedQuery<Long> countQuery = entityManager.createQuery(countJpql, Long.class);
+        params.forEach(countQuery::setParameter);
+        return countQuery.getSingleResult();
+    }
 
     private String buildMatrixWhereClause(PricingMatrixFilter filter, Map<String, Object> params) {
         StringBuilder sb = new StringBuilder(" WHERE p.deletedAt IS NULL");

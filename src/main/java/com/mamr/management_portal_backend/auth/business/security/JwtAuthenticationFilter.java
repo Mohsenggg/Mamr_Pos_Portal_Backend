@@ -47,7 +47,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         String path = request.getServletPath();
-        if (path.startsWith("/api/auth/")) {
+        if ("/api/auth/login".equals(path)) {
             filterChain.doFilter(request, response);
             return;
         }

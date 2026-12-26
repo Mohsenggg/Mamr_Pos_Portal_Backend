@@ -1,6 +1,7 @@
 package com.mamr.management_portal_backend.catalog.persistence.repository;
 
 import com.mamr.management_portal_backend.catalog.persistence.model.Product;
+import com.mamr.management_portal_backend.catalog.persistence.model.ProductStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -41,4 +42,8 @@ public interface ProductRepository extends JpaRepository<Product, UUID>, JpaSpec
 
     @Query("SELECT p FROM Product p LEFT JOIN FETCH p.category LEFT JOIN FETCH p.manufacturer LEFT JOIN FETCH p.productGroup WHERE p.deletedAt IS NULL ORDER BY p.name ASC")
     List<Product> findAllActiveForTree();
+
+    long countByDeletedAtIsNull();
+
+    long countByStatusAndDeletedAtIsNull(ProductStatus status);
 }
